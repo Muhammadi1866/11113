@@ -1,0 +1,55 @@
+-- Ilova ichidagi oflayn baza tuzilmasi (Supabase jadvallari bilan bir xil ustunlar)
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE regions (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, lat REAL, lng REAL, sort INTEGER,
+  has_data INTEGER DEFAULT 0, updated_at TEXT, deleted INTEGER DEFAULT 0
+);
+
+CREATE TABLE districts (
+  id TEXT PRIMARY KEY, region_id TEXT NOT NULL REFERENCES regions(id), name TEXT NOT NULL,
+  sort INTEGER, updated_at TEXT, deleted INTEGER DEFAULT 0
+);
+
+CREATE TABLE objects (
+  id TEXT PRIMARY KEY, row_no TEXT, name TEXT, type TEXT, period TEXT, category_code TEXT,
+  region_id TEXT REFERENCES regions(id), district_id TEXT REFERENCES districts(id),
+  address TEXT, ownership TEXT, lat REAL, lng REAL, summary TEXT, study_history TEXT,
+  research_level TEXT, photo_url TEXT, note TEXT, search_text TEXT,
+  updated_at TEXT, deleted INTEGER DEFAULT 0
+);
+CREATE INDEX idx_objects_district ON objects(district_id);
+CREATE INDEX idx_objects_region ON objects(region_id);
+
+CREATE TABLE publications (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, src_no TEXT, author TEXT, title TEXT,
+  year INTEGER, year_raw TEXT, site_name TEXT, period TEXT, pub_type TEXT, note TEXT,
+  language TEXT, category_code TEXT, citation TEXT, tag TEXT, conclusions TEXT,
+  journal TEXT, issue TEXT, pages TEXT, match_state TEXT, site_name_uz TEXT, search_text TEXT,
+  updated_at TEXT, deleted INTEGER DEFAULT 0
+);
+CREATE INDEX idx_pub_source ON publications(source);
+
+CREATE TABLE dissertations (
+  id TEXT PRIMARY KEY, src_no TEXT, author TEXT, title TEXT, year INTEGER, year_raw TEXT,
+  kind TEXT, extra TEXT, search_text TEXT, updated_at TEXT, deleted INTEGER DEFAULT 0
+);
+
+CREATE TABLE publication_links (
+  id INTEGER PRIMARY KEY, publication_id TEXT NOT NULL, object_id TEXT NOT NULL,
+  site_name TEXT, score REAL, method TEXT,
+  status TEXT NOT NULL DEFAULT 'needs_review',  -- confirmed | needs_review | rejected
+  updated_at TEXT, deleted INTEGER DEFAULT 0,
+  UNIQUE(publication_id, object_id)
+);
+CREATE INDEX idx_links_obj ON publication_links(object_id);
+CREATE INDEX idx_links_pub ON publication_links(publication_id);
+
+-- Internet bo'lmaganda yuborilgan ma'lumotlar navbati
+CREATE TABLE outbox (
+  local_id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
+CREATE TABLE favorites (object_id TEXT PRIMARY KEY, created_at TEXT);

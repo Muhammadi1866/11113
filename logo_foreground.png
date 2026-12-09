@@ -1,0 +1,32 @@
+import { createClient } from '@supabase/supabase-js'
+
+export const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL) || ''
+const KEY = (import.meta.env?.VITE_SUPABASE_ANON_KEY) || ''
+
+export const configured = Boolean(SUPABASE_URL && KEY)
+export const sb = configured ? createClient(SUPABASE_URL, KEY) : null
+
+export const SOURCES = {
+  adabiyotlar: 'Адабиётлар',
+  uzarx: '«Ўзбекистон археологияси»',
+  arxissl: '«Археологические исследования…»',
+  imku: 'ИМКУ',
+  user: 'Фойдаланувчи юборган',
+}
+
+// Python import скрипти ва Flutter иловасидаги skeleton() билан бир хил
+const CYR = { а:'a',б:'b',в:'v',г:'g',ғ:'g',д:'d',е:'e',ё:'yo',ж:'j',з:'z',и:'i',й:'y',к:'k',қ:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ў:'u',ф:'f',х:'h',ҳ:'h',ц:'s',ч:'ch',ш:'sh',щ:'sh',ъ:'',ь:'',ы:'i',э:'e',ю:'yu',я:'ya' }
+export function skeleton(input) {
+  let s = (input || '').toLowerCase().replace(/o[‘’'`ʻʼ]/g, 'u').replace(/g[‘’'`ʻʼ]/g, 'g').replaceAll('дж', 'j')
+  s = [...s].map((c) => CYR[c] ?? c).join('')
+  s = s.replaceAll('kh', 'h').replaceAll('q', 'k').replaceAll('x', 'h').replaceAll('ts', 's').replaceAll('o', 'a')
+  s = s.replace(/[^a-z0-9]/g, '')
+  for (const a of ['tyupe', 'tyube', 'tupe', 'tepe', 'tapa']) s = s.replaceAll(a, 'tepa')
+  return s.replace(/(.)\1+/g, '$1')
+}
+export function searchText(...parts) {
+  const ps = parts.filter(Boolean)
+  const raw = ps.join(' ')
+  const sk = [...raw.trim().split(/\s+/).map(skeleton), ...ps.map(skeleton)]
+  return (raw.toLowerCase().replaceAll('ё', 'е') + ' | ' + sk.join(' ')).trim()
+}

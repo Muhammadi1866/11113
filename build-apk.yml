@@ -1,0 +1,126 @@
+// Supabase Edge Function: elektron pochta xabarnomalari.
+//  • Yangi ma'lumot yuborilganda → administratorga xat
+//  • Administrator holatni o'zgartirganda (accepted/rejected/reviewing) → yuboruvchiga xat
+//
+// Muhit o'zgaruvchilari (supabase secrets set ...):
+//   WEBHOOK_SECRET   – trigger yuboradigan maxfiy kalit (majburiy)
+//   ADMIN_EMAIL      – xabar oladigan administrator manzili
+//   MAIL_FROM        – jo'natuvchi, masalan "Arxeologiya <noreply@domen.uz>"
+//   RESEND_API_KEY   – Resend.com xizmati (tavsiya etiladi)  YOKI
+//   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS – istalgan SMTP server
+//   ADMIN_PANEL_URL  – xatdagi havola uchun (ixtiyoriy)
+import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
+
+type Submission = {
+  id: string;
+  kind: string;
+  object_id: string | null;
+  title: string;
+  body: string;
+  sources: string | null;
+  author_name: string;
+  author_email: string;
+  affiliation: string | null;
+  status: string;
+  admin_reply: string | null;
+};
+
+const KIND: Record<string, string> = {
+  new_object: "Янги археологик объект",
+  correction: "Мавжуд объект бўйича тузатиш",
+  publication: "Янги адабиёт",
+  coordinates: "Объект координаталари",
+  other: "Бошқа илмий маълумот",
+};
+const STATUS: Record<string, string> = {
+  reviewing: "кўриб чиқилмоқда",
+  accepted: "қабул қилинди",
+  rejected: "рад этилди",
+};
+
+const env = (k: string) => Deno.env.get(k) ?? "";
+const esc = (s: string | null) =>
+  (s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+
+async function sendMail(to: string, subject: string, html: string) {
+  const from = env("MAIL_FROM") || "Arxeologiya <onboarding@resend.dev>";
+  if (env("RESEND_API_KEY")) {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env("RESEND_API_KEY")}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, html }),
+    });
+    if (!r.ok) throw new Error(`Resend: ${r.status} ${await r.text()}`);
+    return;
+  }
+  if (env("SMTP_HOST")) {
+    const client = new SMTPClient({
+      connection: {
+        hostname: env("SMTP_HOST"),
+        port: Number(env("SMTP_PORT") || 465),
+        tls: (env("SMTP_PORT") || "465") === "465",
+        auth: { username: env("SMTP_USER"), password: env("SMTP_PASS") },
+      },
+    });
+    await client.send({ from, to, subject, html });
+    await client.close();
+    return;
+  }
+  throw new Error("Pochta xizmati sozlanmagan (RESEND_API_KEY yoki SMTP_HOST)");
+}
+
+const layout = (body: string) => `
+<div style="font-family:Arial,sans-serif;max-width:620px;margin:auto;border:1px solid #e2d6bf;border-radius:10px;overflow:hidden">
+  <div style="background:#1F4D3A;color:#fff;padding:14px 18px;font-weight:bold">O‘zbekiston arxeologiyasi tarixshunosligi</div>
+  <div style="padding:18px;color:#222;line-height:1.5">${body}</div>
+  <div style="background:#F6F1E7;color:#8C5A2B;padding:10px 18px;font-size:12px">Бу хат автоматик юборилди.</div>
+</div>`;
+
+Deno.serve(async (req) => {
+  if (req.headers.get("x-webhook-secret") !== env("WEBHOOK_SECRET") || !env("WEBHOOK_SECRET")) {
+    return new Response("forbidden", { status: 403 });
+  }
+  const payload = await req.json();
+  const rec = payload.record as Submission;
+  const old = payload.old_record as Submission | null;
+  try {
+    if (payload.type === "INSERT") {
+      const admin = env("ADMIN_EMAIL");
+      if (admin) {
+        await sendMail(
+          admin,
+          `Янги маълумот: ${rec.title}`,
+          layout(`
+            <p><b>${esc(KIND[rec.kind] ?? rec.kind)}</b></p>
+            <p><b>Сарлавҳа:</b> ${esc(rec.title)}<br>
+               <b>Объект:</b> ${esc(rec.object_id) || "—"}<br>
+               <b>Юборувчи:</b> ${esc(rec.author_name)} (${esc(rec.author_email)})<br>
+               <b>Иш жойи:</b> ${esc(rec.affiliation) || "—"}</p>
+            <p style="white-space:pre-wrap">${esc(rec.body)}</p>
+            ${rec.sources ? `<p><b>Манбалар:</b><br><span style="white-space:pre-wrap">${esc(rec.sources)}</span></p>` : ""}
+            ${env("ADMIN_PANEL_URL") ? `<p><a href="${env("ADMIN_PANEL_URL")}">Администратор панелида кўриш</a></p>` : ""}`),
+        );
+      }
+      await sendMail(
+        rec.author_email,
+        "Маълумотингиз қабул қилинди",
+        layout(`<p>Ҳурматли ${esc(rec.author_name)}!</p>
+          <p>«${esc(rec.title)}» номли маълумотингиз келиб тушди ва мутахассислар томонидан кўриб чиқилади.
+          Натижа ҳақида шу манзилга хабар берамиз.</p>`),
+      );
+    } else if (payload.type === "UPDATE" && old && old.status !== rec.status && STATUS[rec.status]) {
+      await sendMail(
+        rec.author_email,
+        `Маълумотингиз ${STATUS[rec.status]}`,
+        layout(`<p>Ҳурматли ${esc(rec.author_name)}!</p>
+          <p>«${esc(rec.title)}» номли маълумотингиз <b>${STATUS[rec.status]}</b>.</p>
+          ${rec.admin_reply ? `<p><b>Администратор изоҳи:</b><br><span style="white-space:pre-wrap">${esc(rec.admin_reply)}</span></p>` : ""}
+          <p>Ҳиссангиз учун раҳмат!</p>`),
+      );
+    }
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  } catch (e) {
+    console.error(e);
+    return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 500 });
+  }
+});

@@ -1,0 +1,93 @@
+[
+ {
+  "id": "surxondaryo_01",
+  "region_id": "surxondaryo",
+  "name": "Ангор тумани",
+  "sort": 1,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_02",
+  "region_id": "surxondaryo",
+  "name": "Термиз тумани",
+  "sort": 2,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_03",
+  "region_id": "surxondaryo",
+  "name": "Шеробод тумани",
+  "sort": 3,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_04",
+  "region_id": "surxondaryo",
+  "name": "Жарқўрғон тумани",
+  "sort": 4,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_05",
+  "region_id": "surxondaryo",
+  "name": "Узун тумани",
+  "sort": 5,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_06",
+  "region_id": "surxondaryo",
+  "name": "Қумқўрғон тумани",
+  "sort": 6,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_07",
+  "region_id": "surxondaryo",
+  "name": "Бойсун тумани",
+  "sort": 7,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_08",
+  "region_id": "surxondaryo",
+  "name": "Олтинсой тумани",
+  "sort": 8,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_09",
+  "region_id": "surxondaryo",
+  "name": "Қизириқ тумани",
+  "sort": 9,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_10",
+  "region_id": "surxondaryo",
+  "name": "Шўрчи тумани",
+  "sort": 10,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_11",
+  "region_id": "surxondaryo",
+  "name": "Денов тумани",
+  "sort": 11,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_12",
+  "region_id": "surxondaryo",
+  "name": "Музрабод тумани",
+  "sort": 12,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ },
+ {
+  "id": "surxondaryo_13",
+  "region_id": "surxondaryo",
+  "name": "Сариосиё тумани",
+  "sort": 13,
+  "updated_at": "2026-01-01T00:00:00+00:00"
+ }
+]

@@ -1,0 +1,305 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import { sb, skeleton, searchText, SOURCES } from '../supabase.js'
+import { COL_LABEL } from '../entities.js'
+
+const PAGE = 50
+const clean = (q) => q.replace(/[,()%*]/g, ' ').trim()
+
+export function useRefs() {
+  const [refs, setRefs] = useState({ regions: [], districts: [] })
+  useEffect(() => {
+    Promise.all([
+      sb.from('regions').select('id,name').order('sort'),
+      sb.from('districts').select('id,name,region_id').order('name'),
+    ]).then(([r, d]) => setRefs({ regions: r.data || [], districts: d.data || [] }))
+  }, [])
+  return refs
+}
+
+export default function EntityPage({ cfg }) {
+  const refs = useRefs()
+  const [q, setQ] = useState('')
+  const [filters, setFilters] = useState({})
+  const [showDeleted, setShowDeleted] = useState(false)
+  const [page, setPage] = useState(0)
+  const [rows, setRows] = useState([])
+  const [count, setCount] = useState(0)
+  const [editing, setEditing] = useState(null)
+  const [distinct, setDistinct] = useState({})
+  const [loading, setLoading] = useState(false)
+
+  const refName = (ref, id) => (refs[ref] || []).find((x) => x.id === id)?.name || id || '—'
+
+  useEffect(() => {
+    for (const f of cfg.filters.filter((f) => f.distinct)) {
+      sb.from(cfg.table).select(f.col).not(f.col, 'is', null).limit(5000).then(({ data }) => {
+        setDistinct((d) => ({ ...d, [f.col]: [...new Set((data || []).map((r) => r[f.col]))].sort() }))
+      })
+    }
+  }, [cfg])
+
+  async function load() {
+    setLoading(true)
+    let query = sb.from(cfg.table).select('*', { count: 'exact' })
+    if (!showDeleted) query = query.eq('deleted', false)
+    for (const [k, v] of Object.entries(filters)) if (v) query = query.eq(k, v)
+    const s = clean(q)
+    if (s) {
+      const ors = cfg.searchCols.map((c) => `${c}.ilike.%${s}%`)
+      const sk = skeleton(s)
+      if (cfg.searchParts && sk.length >= 3) ors.push(`search_text.ilike.%${sk}%`)
+      query = query.or(ors.join(','))
+    }
+    query = query.order(cfg.order, { ascending: true, nullsFirst: false }).range(page * PAGE, page * PAGE + PAGE - 1)
+    const { data, count: c, error } = await query
+    setLoading(false)
+    if (error) return alert(error.message)
+    setRows(data || [])
+    setCount(c || 0)
+  }
+
+  useEffect(() => { load() }, [q, filters, page, showDeleted]) // eslint-disable-line
+
+  function cell(row, col) {
+    const v = row[col]
+    if (col === 'district_id') return refName('districts', v)
+    if (col === 'region_id') return refName('regions', v)
+    if (col === 'source') return SOURCES[v] || v
+    if (typeof v === 'boolean') return v ? '✓' : '—'
+    if (typeof v === 'string' && v.length > 110) return v.slice(0, 110) + '…'
+    return v ?? '—'
+  }
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>{cfg.title}</h1>
+        <button onClick={() => setEditing({})}>+ Янги қўшиш</button>
+      </div>
+      <div className="toolbar">
+        <input placeholder="Қидириш (кирилл/лотин)…" value={q} onChange={(e) => { setPage(0); setQ(e.target.value) }} />
+        {cfg.filters.map((f) => (
+          <select key={f.col} value={filters[f.col] || ''} onChange={(e) => { setPage(0); setFilters({ ...filters, [f.col]: e.target.value }) }}>
+            <option value="">{f.label}: барчаси</option>
+            {f.ref && refs[f.ref].map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            {f.options && Object.entries(f.options).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {f.distinct && (distinct[f.col] || []).map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        ))}
+        <label className="chk"><input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> ўчирилганлар</label>
+      </div>
+      <div className="muted small">{loading ? 'Юкланмоқда…' : `Жами: ${count}`}</div>
+      <table>
+        <thead><tr>{cfg.columns.map((c) => <th key={c}>{COL_LABEL[c] || c}</th>)}<th /></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className={r.deleted ? 'deleted' : ''} onClick={() => setEditing(r)}>
+              {cfg.columns.map((c) => <td key={c}>{cell(r, c)}</td>)}
+              <td className="right"><button className="link">Таҳрирлаш</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="pager">
+        <button disabled={page === 0} onClick={() => setPage(page - 1)}>← Олдинги</button>
+        <span>{page + 1} / {Math.max(1, Math.ceil(count / PAGE))}</span>
+        <button disabled={(page + 1) * PAGE >= count} onClick={() => setPage(page + 1)}>Кейинги →</button>
+      </div>
+      {editing && (
+        <EntityForm cfg={cfg} refs={refs} row={editing} distinct={distinct}
+          onClose={(changed) => { setEditing(null); if (changed) load() }} />
+      )}
+    </div>
+  )
+}
+
+function EntityForm({ cfg, refs, row, onClose }) {
+  const isNew = !row.id
+  const [v, setV] = useState(() => {
+    if (!isNew) return { ...row }
+    const init = {}
+    if (cfg.table === 'objects') { init.region_id = 'surxondaryo' }
+    if (cfg.table === 'publications') { init.source = 'user' }
+    if (cfg.idPrefix) init.id = cfg.idPrefix + Date.now().toString(36).toUpperCase()
+    return init
+  })
+  const [busy, setBusy] = useState(false)
+  const set = (k, val) => setV((o) => ({ ...o, [k]: val }))
+
+  async function save(e) {
+    e.preventDefault()
+    setBusy(true)
+    const data = {}
+    for (const f of cfg.fields) {
+      let x = v[f.k]
+      if (f.type === 'number') x = x === '' || x == null ? null : Number(x)
+      else if (f.type === 'bool') x = Boolean(x)
+      else if (typeof x === 'string') x = x.trim() || null
+      data[f.k] = x ?? null
+    }
+    if (cfg.searchParts) {
+      const dname = refs.districts.find((d) => d.id === data.district_id)?.name
+      data.search_text = searchText(...cfg.searchParts.map((k) => data[k]), dname)
+    }
+    const res = isNew
+      ? await sb.from(cfg.table).insert(data)
+      : await sb.from(cfg.table).update(data).eq('id', row.id)
+    setBusy(false)
+    if (res.error) return alert(res.error.message)
+    onClose(true)
+  }
+
+  async function toggleDelete() {
+    const del = !row.deleted
+    if (del && !confirm('Ёзув ўчирилсинми? (мобил иловадан ҳам олиб ташланади, кейин тиклаш мумкин)')) return
+    const { error } = await sb.from(cfg.table).update({ deleted: del }).eq('id', row.id)
+    if (error) return alert(error.message)
+    onClose(true)
+  }
+
+  return (
+    <div className="modal" onClick={() => onClose(false)}>
+      <form className="sheet" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <div className="sheet-head">
+          <h2>{isNew ? 'Янги ёзув' : v.name || v.title || v.id}</h2>
+          <button type="button" className="link" onClick={() => onClose(false)}>✕</button>
+        </div>
+        <div className="grid">
+          {cfg.fields.map((f) => (
+            <Field key={f.k} f={f} value={v[f.k]} onChange={(x) => set(f.k, x)} refs={refs} v={v} disabled={f.newOnly && !isNew} rowId={v.id} />
+          ))}
+        </div>
+        {!isNew && cfg.table === 'objects' && <ObjectLinks objectId={row.id} />}
+        <div className="sheet-foot">
+          {!isNew && <button type="button" className="danger" onClick={toggleDelete}>{row.deleted ? 'Тиклаш' : 'Ўчириш'}</button>}
+          <span style={{ flex: 1 }} />
+          <button type="button" className="secondary" onClick={() => onClose(false)}>Бекор қилиш</button>
+          <button disabled={busy}>{busy ? 'Сақланмоқда…' : 'Сақлаш'}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function Field({ f, value, onChange, refs, v, disabled, rowId }) {
+  const wide = f.type === 'textarea' || f.type === 'photo'
+  let input
+  if (f.type === 'textarea') {
+    input = <textarea rows={4} value={value ?? ''} onChange={(e) => onChange(e.target.value)} required={f.required} />
+  } else if (f.type === 'select') {
+    input = (
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value)} required={f.required}>
+        {!f.options.includes(value ?? '') && value && <option value={value}>{value}</option>}
+        {f.options.map((o) => <option key={o} value={o}>{f.labels?.[o] || o || '—'}</option>)}
+      </select>
+    )
+  } else if (f.type === 'ref') {
+    let list = refs[f.ref] || []
+    if (f.ref === 'districts' && v.region_id) list = list.filter((d) => d.region_id === v.region_id)
+    input = (
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} required={f.required}>
+        <option value="">—</option>
+        {list.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+      </select>
+    )
+  } else if (f.type === 'bool') {
+    input = <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
+  } else if (f.type === 'photo') {
+    input = <PhotoField value={value} onChange={onChange} rowId={rowId} />
+  } else {
+    input = (
+      <input type={f.type === 'number' ? 'number' : 'text'} step="any" value={value ?? ''} disabled={disabled}
+        onChange={(e) => onChange(e.target.value)} required={f.required} />
+    )
+  }
+  return <label className={wide ? 'field wide' : 'field'}><span>{f.label}{f.required ? ' *' : ''}</span>{input}</label>
+}
+
+function PhotoField({ value, onChange, rowId }) {
+  const [busy, setBusy] = useState(false)
+  async function upload(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setBusy(true)
+    const ext = file.name.split('.').pop().toLowerCase()
+    const path = `objects/${rowId || 'new'}/${Date.now()}.${ext}`
+    const { error } = await sb.storage.from('media').upload(path, file, { contentType: file.type, upsert: true })
+    setBusy(false)
+    if (error) return alert(error.message)
+    onChange(sb.storage.from('media').getPublicUrl(path).data.publicUrl)
+  }
+  return (
+    <div className="photo">
+      {value && <img src={value} alt="" />}
+      <div>
+        <input type="file" accept="image/*" onChange={upload} disabled={busy} />
+        <input type="text" placeholder="ёки расм URL манзили" value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
+        {busy && <span className="muted small">Юкланмоқда…</span>}
+      </div>
+    </div>
+  )
+}
+
+function ObjectLinks({ objectId }) {
+  const [links, setLinks] = useState([])
+  const [q, setQ] = useState('')
+  const [found, setFound] = useState([])
+
+  async function load() {
+    const { data } = await sb.from('publication_links')
+      .select('id,status,site_name,method,score,publication_id,publications(author,title,year)')
+      .eq('object_id', objectId).eq('deleted', false).order('status')
+    setLinks(data || [])
+  }
+  useEffect(() => { load() }, [objectId]) // eslint-disable-line
+
+  async function setStatus(id, status) {
+    const { data: u } = await sb.auth.getUser()
+    await sb.from('publication_links').update({ status, reviewed_by: u.user.id, reviewed_at: new Date().toISOString() }).eq('id', id)
+    load()
+  }
+  async function search() {
+    const s = clean(q)
+    if (!s) return
+    const { data } = await sb.from('publications').select('id,author,title,year')
+      .or(`author.ilike.%${s}%,title.ilike.%${s}%,site_name.ilike.%${s}%`).limit(20)
+    setFound(data || [])
+  }
+  async function add(pubId) {
+    const { error } = await sb.from('publication_links').upsert(
+      { publication_id: pubId, object_id: objectId, status: 'confirmed', method: 'admin', score: 1, deleted: false },
+      { onConflict: 'publication_id,object_id' })
+    if (error) return alert(error.message)
+    setFound([]); setQ(''); load()
+  }
+  const stat = useMemo(() => ({ confirmed: 'Тасдиқланган', needs_review: 'Текшириш талаб этилади', rejected: 'Рад этилган' }), [])
+
+  return (
+    <div className="links">
+      <h3>Боғланган адабиётлар ({links.filter((l) => l.status === 'confirmed').length} тасдиқланган)</h3>
+      {links.map((l) => (
+        <div key={l.id} className={`link-row ${l.status}`}>
+          <div>
+            <b>{l.publications?.author}</b> {l.publications?.title?.slice(0, 140)} {l.publications?.year && `(${l.publications.year})`}
+            <div className="muted small">{stat[l.status]} · манзилгоҳ: «{l.site_name || '—'}» · усул: {l.method} {l.score != null && `· ${l.score}`}</div>
+          </div>
+          <div className="actions">
+            {l.status !== 'confirmed' && <button type="button" onClick={() => setStatus(l.id, 'confirmed')}>Тасдиқлаш</button>}
+            {l.status !== 'rejected' && <button type="button" className="secondary" onClick={() => setStatus(l.id, 'rejected')}>Рад этиш</button>}
+          </div>
+        </div>
+      ))}
+      <div className="toolbar">
+        <input placeholder="Адабиёт қидириш ва бириктириш…" value={q} onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search() } }} />
+        <button type="button" onClick={search}>Қидириш</button>
+      </div>
+      {found.map((p) => (
+        <div key={p.id} className="link-row">
+          <div><b>{p.author}</b> {p.title?.slice(0, 140)} {p.year && `(${p.year})`}</div>
+          <button type="button" onClick={() => add(p.id)}>Бириктириш</button>
+        </div>
+      ))}
+    </div>
+  )
+}
